@@ -71,7 +71,8 @@ export function decideRoute({ probs, risky, blast_radius, secrets }: Answers): s
     cum += probs[r] ?? 0
     if (cum >= THRESHOLD) { pick = r; break }
   }
-  if ((risky >= THRESHOLD || blast_radius >= THRESHOLD) && pick === "fast") pick = "medium"
+  // risky alone is over-cautious (74%+ for a variable rename), so a lift needs real consequences too
+  if (risky >= THRESHOLD && blast_radius >= THRESHOLD && pick === "fast") pick = "medium"
   return pick
 }
 

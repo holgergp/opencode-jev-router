@@ -39,7 +39,7 @@ One Jev request evaluates four questions:
 Decision rule:
 - `hard` if `secrets >= 50%`
 - otherwise the cheapest tier whose cumulative probability reaches 70% (e.g. fast 50% + medium 30% → medium)
-- `fast` is lifted to `medium` if `risky >= 70%` or `blast_radius >= 70%`
+- `fast` is lifted to `medium` if `risky >= 70%` and `blast_radius >= 70%` (risky alone is over-cautious)
 - If Jev fails: `medium`, labelled "Jev unavailable, fallback".
 
 ## Configuration

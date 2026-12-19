@@ -10,11 +10,11 @@ describe("decideRoute", () => {
     expect(decideRoute({ ...base, probs: { fast: 0.2, medium: 0.3, hard: 0.5 } })).toBe("hard")
   })
 
-  it("lifts fast to medium when risky or blast radius is likely", () => {
+  it("lifts fast to medium only when risky AND blast radius are likely", () => {
     const probs = { fast: 0.9, medium: 0.1, hard: 0 }
-    expect(decideRoute({ ...base, probs, risky: 0.7 })).toBe("medium")
-    expect(decideRoute({ ...base, probs, blast_radius: 0.7 })).toBe("medium")
-    expect(decideRoute({ ...base, probs, blast_radius: 0.69 })).toBe("fast")
+    expect(decideRoute({ ...base, probs, risky: 0.7, blast_radius: 0.7 })).toBe("medium")
+    expect(decideRoute({ ...base, probs, risky: 0.7, blast_radius: 0.69 })).toBe("fast")
+    expect(decideRoute({ ...base, probs, risky: 0.69, blast_radius: 0.9 })).toBe("fast")
   })
 
   it("does not lower medium or hard", () => {

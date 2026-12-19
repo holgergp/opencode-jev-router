@@ -30,27 +30,86 @@ to `~/.config/opencode` is needed.
 
 ## Routing logic
 
-One Jev request asks three questions: `route` (choice fast/medium/hard), `difficulty`
-(score 0–4) and `risky` (noul). Pick the cheapest route whose cumulative probability
-(fast → medium → hard) reaches 0.70; if `risky` ≥ 0.70 and the pick is `fast`, use `medium`.
-If Jev fails: `medium`, labelled "Jev unavailable, fallback".
+One Jev request evaluates four questions:
+- `route` (choice: fast / medium / hard, each with a description)
+- `risky` (could a subtle mistake cause hard-to-notice bugs?)
+- `blast_radius` (could it break production, lose data or affect users?)
+- `secrets` (does it touch secrets or credentials?)
 
-## Installation (per repo)
+Decision rule:
+- `hard` if `secrets >= 50%`
+- otherwise the cheapest tier whose cumulative probability reaches 70% (e.g. fast 50% + medium 30% → medium)
+- `fast` is lifted to `medium` if `risky >= 70%` and `blast_radius >= 70%` (risky alone is over-cautious)
+- If Jev fails: `medium`, labelled "Jev unavailable, fallback".
 
-1. Copy the `.opencode/` folder into the root of the repo you want to demo in
-   (if that repo already has `.opencode/`, copy the files into the matching subfolders).
-2. Install the plugin dependency:
+## Live calibration (2026-12-19, `jev-1.16`)
+
+Verified against the live API: the response provides `answers.route.probabilities`
+(fast/medium/hard, summing to ~1) and `answers.<question>.noul` (0–1 float), exactly
+what `route()` parses. Ten tasks, one request each, after the `and`-lift fix:
+
+| Task | fast/medium/hard | risky | blast | secrets | Route |
+|---|---|---|---|---|---|
+| fix typo in README | 100/0/0 | 31% | 2% | 1% | fast |
+| update copyright year in license header | 100/0/0 | 33% | 2% | 1% | fast |
+| rename `usr` → `user` in utils.ts | 100/0/0 | 68% | 14% | 1% | fast |
+| change default port in docker-compose | 100/0/0 | 83% | 61% | 1% | fast |
+| add `--verbose` flag, wire through logger | 4/96/0 | 86% | 33% | 2% | medium |
+| bump all dependency versions, fix breakage | 0/78/22 | 94% | 86% | 3% | medium |
+| DB migration renames users.email | 84/16/0 | 92% | 98% | 8% | medium (lifted from fast) |
+| script drops legacy users table in prod | 37/42/21 | 94% | 100% | 22% | medium |
+| find the race condition in the scheduler | 0/0/100 | 96% | 75% | 2% | hard |
+| rotate the API key used by the deploy pipeline | 20/74/6 | 91% | 97% | 100% | hard (secrets) |
+
+Findings:
+
+- The cumulative-70% and secrets-50% cutoffs behaved sensibly on all ten tasks.
+- The fast→medium lift used to fire on `risky` alone, but Jev scores even trivial
+  renames and one-line config changes 68–85% "risky", which over-routed them to
+  medium. Requiring `blast_radius >= 70%` as well keeps the lift where it belongs —
+  the migration (risky 92%, blast 98%) still lifts, the rename and port change stay fast.
+- Jev scores vary a few points between identical runs (rename risky: 74%, then 68%);
+  all decisions were stable across runs.
+- Open question: "drop the legacy users table in production" lands on `medium`
+  (route 37/42/21). If destructive-but-mechanical tasks should go to `hard`, add a
+  medium→hard escalation around `blast >= 95%` — deliberately not implemented on a
+  single data point.
+
+## Configuration
+
+- **API key:** Automatically detected from OpenCode's stored auth credentials (`~/.local/share/opencode/auth.json` or `account.json`). Can also be overridden explicitly with `OPENCODE_API_KEY`.
+- **URL:** Configurable via `JEV_URL` or `OPENCODE_API_URL` (defaults to `https://opencode.ai/inference/systemone/v1/systemone`).
+
+## Installation
+
+### Option A: Global (Recommended — easy updates across all repos)
+
+Clone once, link into `~/.config/opencode/`. A single `git pull` updates everywhere:
+
+```sh
+git clone https://github.com/holgergp/opencode-jev-router.git ~/opencode-jev-router
+cd ~/opencode-jev-router/.opencode && npm install
+
+# Symlink agents and plugin globally
+mkdir -p ~/.config/opencode/agents ~/.config/opencode/plugins
+ln -s ~/opencode-jev-router/.opencode/agents/* ~/.config/opencode/agents/
+ln -s ~/opencode-jev-router/.opencode/plugins/jev-route.ts ~/.config/opencode/plugins/jev-route.ts
+```
+
+To update: `cd ~/opencode-jev-router && git pull`.
+
+### Option B: Per repo (copying)
+
+1. Copy `.opencode/` into your target repository root.
+2. Install dependencies:
    ```sh
    cd <your-repo>/.opencode && npm install
    ```
-3. Export your Zen API key in the shell you start OpenCode from (it is read from the environment, never from a file):
-   ```fish
-   set -x OPENCODE_API_KEY <your-key>   # fish
-   ```
-4. Start OpenCode in that repo and select the `router` agent.
+3. Start OpenCode in that repo and select the `router` agent.
 
 ## Test without OpenCode
 
 ```sh
 bun .opencode/jev-route/route.ts "Fix the typo in the README heading"
+bun test ./.opencode/jev-route/route.test.ts
 ```

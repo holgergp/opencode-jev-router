@@ -41,15 +41,16 @@ const pct = (p: number) => `${Math.round(p * 100)}%`
 export function getApiKey(): string | undefined {
   if (process.env.OPENCODE_API_KEY) return process.env.OPENCODE_API_KEY
   const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share")
-  try {
-    const auth = JSON.parse(readFileSync(join(dataHome, "opencode", "auth.json"), "utf8"))
-    if (auth?.opencode?.key) return auth.opencode.key
-  } catch {}
+  // account.json is the current store; auth.json is the legacy one and may hold a stale key
   try {
     const acc = JSON.parse(readFileSync(join(dataHome, "opencode", "account.json"), "utf8"))
     const activeId = acc?.active?.opencode
     const key = acc?.accounts?.[activeId]?.credential?.key
     if (key) return key
+  } catch {}
+  try {
+    const auth = JSON.parse(readFileSync(join(dataHome, "opencode", "auth.json"), "utf8"))
+    if (auth?.opencode?.key) return auth.opencode.key
   } catch {}
   return undefined
 }

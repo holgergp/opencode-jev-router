@@ -30,27 +30,53 @@ to `~/.config/opencode` is needed.
 
 ## Routing logic
 
-One Jev request asks three questions: `route` (choice fast/medium/hard), `difficulty`
-(score 0–4) and `risky` (noul). Pick the cheapest route whose cumulative probability
-(fast → medium → hard) reaches 0.70; if `risky` ≥ 0.70 and the pick is `fast`, use `medium`.
-If Jev fails: `medium`, labelled "Jev unavailable, fallback".
+One Jev request evaluates four questions:
+- `difficulty` (score: trivial, routine, tricky, senior-only)
+- `blast_radius` (score: nothing, one file, prod, my weekend)
+- `deep_reasoning` (predicate: does this task need deep reasoning?)
+- `secrets` (predicate: does this task touch secrets or credentials?)
 
-## Installation (per repo)
+Decision rule:
+- `hard` if `difficulty >= tricky` or `blast_radius >= prod` or `deep_reasoning > 0.5` or `secrets > 0.5`
+- `fast` if `difficulty == trivial` and `blast_radius <= one file`
+- `medium` otherwise
+- If Jev fails: `medium`, labelled "Jev unavailable, fallback".
 
-1. Copy the `.opencode/` folder into the root of the repo you want to demo in
-   (if that repo already has `.opencode/`, copy the files into the matching subfolders).
-2. Install the plugin dependency:
+## Configuration
+
+- **API key:** Automatically detected from OpenCode's stored auth credentials (`~/.local/share/opencode/auth.json` or `account.json`). Can also be overridden explicitly with `OPENCODE_API_KEY`.
+- **URL:** Configurable via `JEV_URL` or `OPENCODE_API_URL` (defaults to `https://opencode.ai/inference/systemone/v1/systemone`).
+
+## Installation
+
+### Option A: Global (Recommended — easy updates across all repos)
+
+Clone once, link into `~/.config/opencode/`. A single `git pull` updates everywhere:
+
+```sh
+git clone https://github.com/holgergp/opencode-jev-router.git ~/opencode-jev-router
+cd ~/opencode-jev-router/.opencode && npm install
+
+# Symlink agents and plugin globally
+mkdir -p ~/.config/opencode/agents ~/.config/opencode/plugins
+ln -s ~/opencode-jev-router/.opencode/agents/* ~/.config/opencode/agents/
+ln -s ~/opencode-jev-router/.opencode/plugins/jev-route.ts ~/.config/opencode/plugins/jev-route.ts
+```
+
+To update: `cd ~/opencode-jev-router && git pull`.
+
+### Option B: Per repo (copying)
+
+1. Copy `.opencode/` into your target repository root.
+2. Install dependencies:
    ```sh
    cd <your-repo>/.opencode && npm install
    ```
-3. Export your Zen API key in the shell you start OpenCode from (it is read from the environment, never from a file):
-   ```fish
-   set -x OPENCODE_API_KEY <your-key>   # fish
-   ```
-4. Start OpenCode in that repo and select the `router` agent.
+3. Start OpenCode in that repo and select the `router` agent.
 
 ## Test without OpenCode
 
 ```sh
 bun .opencode/jev-route/route.ts "Fix the typo in the README heading"
+bun test ./.opencode/jev-route/route.test.ts
 ```

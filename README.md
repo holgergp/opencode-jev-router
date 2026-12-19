@@ -31,15 +31,15 @@ to `~/.config/opencode` is needed.
 ## Routing logic
 
 One Jev request evaluates four questions:
-- `difficulty` (score: trivial, routine, tricky, senior-only)
-- `blast_radius` (score: nothing, one file, prod, my weekend)
-- `deep_reasoning` (predicate: does this task need deep reasoning?)
-- `secrets` (predicate: does this task touch secrets or credentials?)
+- `route` (choice: fast / medium / hard, each with a description)
+- `risky` (could a subtle mistake cause hard-to-notice bugs?)
+- `blast_radius` (could it break production, lose data or affect users?)
+- `secrets` (does it touch secrets or credentials?)
 
 Decision rule:
-- `hard` if `difficulty >= tricky` or `blast_radius >= prod` or `deep_reasoning > 0.5` or `secrets > 0.5`
-- `fast` if `difficulty == trivial` and `blast_radius <= one file`
-- `medium` otherwise
+- `hard` if `secrets >= 50%`
+- otherwise the cheapest tier whose cumulative probability reaches 70% (e.g. fast 50% + medium 30% → medium)
+- `fast` is lifted to `medium` if `risky >= 70%` or `blast_radius >= 70%`
 - If Jev fails: `medium`, labelled "Jev unavailable, fallback".
 
 ## Configuration

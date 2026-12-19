@@ -5,30 +5,36 @@ import { join } from "node:path"
 const URL = process.env.JEV_URL ?? process.env.OPENCODE_API_URL ?? "https://opencode.ai/inference/systemone/v1/systemone"
 const MODEL = "jev-1.16"
 
-export const QUESTIONS = [
-  {
-    type: "score",
-    name: "difficulty",
-    instructions: "How hard is this coding task?",
-    levels: [{ label: "trivial" }, { label: "routine" }, { label: "tricky" }, { label: "senior-only" }],
+const ROUTES = ["fast", "medium", "hard"] as const // cheap → expensive
+const THRESHOLD = 0.7
+const SECRETS_THRESHOLD = 0.5 // lower: missing a credentials task costs more than over-routing
+
+const QUESTIONS = {
+  route: {
+    type: "choice",
+    instructions: "Which model tier should handle this coding task?",
+    criteria: {
+      fast: "Trivial or mechanical change: typo, rename, small obvious edit",
+      medium: "Moderate feature or fix touching a few places, clear requirements",
+      hard: "Deep reasoning needed: concurrency, subtle bugs, architecture, unclear root cause",
+    },
   },
-  {
-    type: "score",
-    name: "blast_radius",
-    instructions: "How much can break if this task goes wrong?",
-    levels: [{ label: "nothing" }, { label: "one file" }, { label: "prod" }, { label: "my weekend" }],
+  risky: {
+    type: "noul",
+    instructions: "Could a subtle mistake in this task cause hard-to-notice bugs?",
+    criteria: { true: "Yes, subtle mistakes could slip through unnoticed", false: "No, mistakes would be obvious or harmless" },
   },
-  {
-    type: "predicate",
-    name: "deep_reasoning",
-    instructions: "Does this task need deep reasoning?",
+  blast_radius: {
+    type: "noul",
+    instructions: "If this task goes wrong, could it break production, lose data or affect users?",
+    criteria: { true: "Yes, it touches deploys, data, migrations or user-facing behaviour", false: "No, damage stays local and easy to revert" },
   },
-  {
-    type: "predicate",
-    name: "secrets",
+  secrets: {
+    type: "noul",
     instructions: "Does this task touch secrets or credentials?",
+    criteria: { true: "Yes: API keys, tokens, passwords, auth or credential storage", false: "No" },
   },
-] as const
+}
 
 const pct = (p: number) => `${Math.round(p * 100)}%`
 
@@ -48,62 +54,24 @@ export function getApiKey(): string | undefined {
   return undefined
 }
 
-export function encodeQuestions(questions: readonly any[]): Record<string, any> {
-  const encoded: Record<string, any> = {}
-  for (const q of questions) {
-    if (q.type === "predicate") {
-      encoded[q.name] = { type: "noul", instructions: q.instructions }
-    } else if (q.type === "score") {
-      encoded[q.name] = {
-        type: "score",
-        instructions: q.instructions,
-        criteria: q.levels.map((l: any) => l.description ? `${l.label}: ${l.description}` : l.label),
-      }
-    }
-  }
-  return encoded
-}
-
-export interface DecisionAnswers {
-  difficulty: number
+export interface Answers {
+  probs: Record<string, number>
+  risky: number
   blast_radius: number
-  deep_reasoning: number
   secrets: number
 }
 
-export function extractAnswers(raw: any): DecisionAnswers {
-  const a = raw?.answers ?? raw ?? {}
-  const getScore = (k: string) => {
-    const v = a[k]
-    return typeof v === "number" ? v : typeof v?.score === "number" ? v.score : 0
+export function decideRoute({ probs, risky, blast_radius, secrets }: Answers): string {
+  if (secrets >= SECRETS_THRESHOLD) return "hard"
+  // cheapest tier whose cumulative probability reaches THRESHOLD
+  let cum = 0
+  let pick: string = "hard"
+  for (const r of ROUTES) {
+    cum += probs[r] ?? 0
+    if (cum >= THRESHOLD) { pick = r; break }
   }
-  const getProb = (k: string) => {
-    const v = a[k]
-    return typeof v === "number" ? v : typeof v?.probability === "number" ? v.probability : typeof v?.noul === "number" ? v.noul : 0
-  }
-  return {
-    difficulty: getScore("difficulty"),
-    blast_radius: getScore("blast_radius"),
-    deep_reasoning: getProb("deep_reasoning"),
-    secrets: getProb("secrets"),
-  }
-}
-
-export function decideRoute(answers: DecisionAnswers): "fast" | "medium" | "hard" {
-  // hard if difficulty>=tricky (2) or blast_radius>=prod (2) or deep_reasoning>0.5 or secrets>0.5
-  if (
-    answers.difficulty >= 2 ||
-    answers.blast_radius >= 2 ||
-    answers.deep_reasoning > 0.5 ||
-    answers.secrets > 0.5
-  ) {
-    return "hard"
-  }
-  // fast if difficulty==trivial (<1) and blast_radius<=one file (<=1)
-  if (answers.difficulty < 1 && answers.blast_radius <= 1) {
-    return "fast"
-  }
-  return "medium"
+  if ((risky >= THRESHOLD || blast_radius >= THRESHOLD) && pick === "fast") pick = "medium"
+  return pick
 }
 
 export async function route(task: string): Promise<{ route: string; line: string }> {
@@ -117,16 +85,22 @@ export async function route(task: string): Promise<{ route: string; line: string
       body: JSON.stringify({
         model: MODEL,
         state: `Coding task for an AI coding agent:\n${task}`,
-        questions: encodeQuestions(QUESTIONS),
+        questions: QUESTIONS,
       }),
     })
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
-    const answers = extractAnswers(await res.json())
+    const { answers: a } = (await res.json()) as any
+    const answers: Answers = {
+      probs: a.route.probabilities,
+      risky: a.risky.noul,
+      blast_radius: a.blast_radius.noul,
+      secrets: a.secrets.noul,
+    }
     const pick = decideRoute(answers)
-
+    const dist = ROUTES.map((r) => `${r} ${pct(answers.probs[r] ?? 0)}`).join(" · ")
     return {
       route: pick,
-      line: `Jev: difficulty ${answers.difficulty.toFixed(1)}/3 · blast ${answers.blast_radius.toFixed(1)}/3 · deep ${pct(answers.deep_reasoning)} · secrets ${pct(answers.secrets)} → ${pick}`,
+      line: `Jev: ${dist} | risky ${pct(answers.risky)} | blast ${pct(answers.blast_radius)} | secrets ${pct(answers.secrets)} → ${pick}`,
     }
   } catch (e) {
     return { route: "medium", line: `Jev unavailable, fallback (${(e as Error).message}) → medium` }

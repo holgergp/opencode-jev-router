@@ -1,49 +1,29 @@
 import { describe, expect, it } from "bun:test"
-import { decideRoute, extractAnswers } from "./route.ts"
+import { decideRoute } from "./route.ts"
+
+const base = { risky: 0, blast_radius: 0, secrets: 0 }
 
 describe("decideRoute", () => {
-  it("routes to fast when trivial and blast radius is nothing or one file", () => {
-    expect(decideRoute({ difficulty: 0, blast_radius: 0, deep_reasoning: 0, secrets: 0 })).toBe("fast")
-    expect(decideRoute({ difficulty: 0, blast_radius: 1, deep_reasoning: 0, secrets: 0 })).toBe("fast")
+  it("picks the cheapest tier whose cumulative probability reaches 70%", () => {
+    expect(decideRoute({ ...base, probs: { fast: 0.8, medium: 0.15, hard: 0.05 } })).toBe("fast")
+    expect(decideRoute({ ...base, probs: { fast: 0.5, medium: 0.3, hard: 0.2 } })).toBe("medium")
+    expect(decideRoute({ ...base, probs: { fast: 0.2, medium: 0.3, hard: 0.5 } })).toBe("hard")
   })
 
-  it("routes to hard when difficulty >= tricky (2)", () => {
-    expect(decideRoute({ difficulty: 2, blast_radius: 0, deep_reasoning: 0, secrets: 0 })).toBe("hard")
-    expect(decideRoute({ difficulty: 3, blast_radius: 0, deep_reasoning: 0, secrets: 0 })).toBe("hard")
+  it("lifts fast to medium when risky or blast radius is likely", () => {
+    const probs = { fast: 0.9, medium: 0.1, hard: 0 }
+    expect(decideRoute({ ...base, probs, risky: 0.7 })).toBe("medium")
+    expect(decideRoute({ ...base, probs, blast_radius: 0.7 })).toBe("medium")
+    expect(decideRoute({ ...base, probs, blast_radius: 0.69 })).toBe("fast")
   })
 
-  it("routes to hard when blast_radius >= prod (2)", () => {
-    expect(decideRoute({ difficulty: 0, blast_radius: 2, deep_reasoning: 0, secrets: 0 })).toBe("hard")
-    expect(decideRoute({ difficulty: 0, blast_radius: 3, deep_reasoning: 0, secrets: 0 })).toBe("hard")
+  it("does not lower medium or hard", () => {
+    expect(decideRoute({ ...base, probs: { fast: 0, medium: 0.1, hard: 0.9 }, risky: 1, blast_radius: 1 })).toBe("hard")
   })
 
-  it("routes to hard when deep_reasoning > 0.5", () => {
-    expect(decideRoute({ difficulty: 0, blast_radius: 0, deep_reasoning: 0.51, secrets: 0 })).toBe("hard")
-  })
-
-  it("routes to hard when secrets > 0.5", () => {
-    expect(decideRoute({ difficulty: 0, blast_radius: 0, deep_reasoning: 0, secrets: 0.51 })).toBe("hard")
-  })
-
-  it("routes to medium for routine tasks with low blast radius", () => {
-    expect(decideRoute({ difficulty: 1, blast_radius: 0, deep_reasoning: 0, secrets: 0 })).toBe("medium")
-    expect(decideRoute({ difficulty: 1, blast_radius: 1, deep_reasoning: 0, secrets: 0 })).toBe("medium")
-  })
-
-  it("extractAnswers parses both SystemOne wire format and classify format", () => {
-    const wireFormat = {
-      answers: {
-        difficulty: { score: 1.2 },
-        blast_radius: { score: 0.8 },
-        deep_reasoning: { noul: 0.3 },
-        secrets: { noul: 0.1 },
-      },
-    }
-    const parsed = extractAnswers(wireFormat)
-    expect(parsed.difficulty).toBe(1.2)
-    expect(parsed.blast_radius).toBe(0.8)
-    expect(parsed.deep_reasoning).toBe(0.3)
-    expect(parsed.secrets).toBe(0.1)
-    expect(decideRoute(parsed)).toBe("medium")
+  it("routes to hard when secrets >= 50%", () => {
+    const probs = { fast: 1, medium: 0, hard: 0 }
+    expect(decideRoute({ ...base, probs, secrets: 0.5 })).toBe("hard")
+    expect(decideRoute({ ...base, probs, secrets: 0.49 })).toBe("fast")
   })
 })
